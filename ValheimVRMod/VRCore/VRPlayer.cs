@@ -232,6 +232,10 @@ namespace ValheimVRMod.VRCore
         public static VRHand arrowHand { get { return VHVRConfig.LeftHanded() ^ offHandWield ? leftHand : rightHand; } }
         public static VRHand bowHand { get { return VHVRConfig.LeftHanded() ^ offHandWield ? rightHand : leftHand; } }
         public static bool ShouldPauseMovement { get { return BarberMirror.IsUsingStation() || (Menu.IsVisible() && !VHVRConfig.AllowMovementWhenInMenu()); } }
+        // While the hands are frozen in place (movement paused or the game paused by the menu), the hand-driven quick
+        // menus are off too: they would still follow the real hands, away from the frozen ones, and get in the way of
+        // pointing at the menu. HandGesture leaves the fingers alone in the same case.
+        public static bool AreQuickMenusPaused { get { return ShouldPauseMovement || Game.IsPaused(); } }
         public static bool IsClickableGuiOpen
         {
             get
@@ -437,6 +441,15 @@ namespace ValheimVRMod.VRCore
 
         public static Transform leftFoot { get; private set; }
         public static Transform rightFoot { get; private set; }
+
+        // Foot tracking is configured (forced index or auto) AND both feet were resolved at caliberation. With auto
+        // and no foot trackers found, caliberateFeet() leaves leftFoot/rightFoot unparented, stuck at a stale world
+        // position; VHVRConfig.TrackFeet() alone would still pin the legs there. Caliberation itself keeps using
+        // TrackFeet() so that a recenter retries detection.
+        public static bool areFeetTracked =>
+            VHVRConfig.TrackFeet() &&
+            leftFoot != null && rightFoot != null &&
+            leftFoot.parent != null && rightFoot.parent != null;
 
         /// <summary>
         /// Recenters the head position on the character body. Head position is re-initialized on all
@@ -941,12 +954,12 @@ namespace ValheimVRMod.VRCore
         // Resolves the configured device index for a joint into a tracker-following transform:
         //   index  < 0 : joint not in use (null)
         //   index == 0 : auto -- prefer the SteamVR role, fall back to coordinate detection
-        //   index  > 0 : force the tracker at that specific device index
+        //   index  > 0 : force the tracker at that specific device index (auto where the runtime has no such indices)
         // For feet, hip is the resolved waist transform and exclude is the other foot's
         // transform, both used only by coordinate detection. Pass null for the hip case.
         private static Transform ResolveJointTransform(BodyJoint joint, int index, Transform hip, Transform exclude)
         {
-            if (index > 0)
+            if (index > 0 && VRBackend.Active.SupportsTrackerIndices)
             {
                 var forced = GetOrCreateLegacyTracker(index);
                 if (forced == null || !forced.isValid)
@@ -1274,7 +1287,7 @@ namespace ValheimVRMod.VRCore
             _thirdPersonCamera.ResetStereoProjectionMatrices();
             _thirdPersonCamera.ResetStereoViewMatrices();
             _thirdPersonCamera.targetTexture = null;
-            _thirdPersonCamera.depth = 4;
+            _thirdPersonCamera.depth = 5;
             // Unlike the VR camera, this camera draws the world space UI in its own (deferred) pass. Deferred lighting
             // leaves the stencil buffer non-zero over geometry, and the vanilla bar fill material ("lithud") only draws
             // where the stencil is 0, so health and stamina bars looked empty unless sky was behind them.
@@ -1549,7 +1562,7 @@ namespace ValheimVRMod.VRCore
                     }
                     offset += Vector3.forward * 0.0625f; // Move slightly backward to position on neck;
                 }
-                else if (!VHVRConfig.TrackFeet())
+                else if (!areFeetTracked)
                 {
                     offset -= Vector3.forward * NECK_OFFSET; // Move slightly forward to position on neck
                 }
@@ -1775,7 +1788,7 @@ namespace ValheimVRMod.VRCore
             bool useAnimatedPelvis = (player.IsAttached() || player.IsSwimming()) && !shouldOverrideLowerBodyWithIK();
 
             if (useAnimatedPelvis ||
-                (!VHVRConfig.TrackFeet() && (player.IsSneaking() || player.IsSitting() || !isFreeStanding)))
+                (!areFeetTracked && (player.IsSneaking() || player.IsSitting() || !isFreeStanding)))
             {
                 vrikRef.solver.spine.pelvisPositionWeight = 0;
                 pelvis.position = vrikRef.references.pelvis.position;
@@ -1795,7 +1808,7 @@ namespace ValheimVRMod.VRCore
             else
             {
                 Vector3 pelvisFacing = Vector3.ProjectOnPlane(trackedPelvis.forward, player.transform.up);
-                if (isFreeStanding && !VHVRConfig.TrackFeet())
+                if (isFreeStanding && !areFeetTracked)
                 {
                     pelvis.rotation = Quaternion.LookRotation(pelvisFacing, player.transform.up);
                 }
@@ -1825,7 +1838,7 @@ namespace ValheimVRMod.VRCore
         {
             var player = Player.m_localPlayer;
             return VHVRConfig.IKOverrideLowerBody() &&
-                VHVRConfig.TrackFeet() &&
+                areFeetTracked &&
                 attachedToPlayer &&
                 player != null &&
                 !player.InDodge() &&
@@ -1839,7 +1852,7 @@ namespace ValheimVRMod.VRCore
                 return true;
             }
 
-            if (!VHVRConfig.TrackFeet() || !attachedToPlayer || Player.m_localPlayer == null ||
+            if (!areFeetTracked || !attachedToPlayer || Player.m_localPlayer == null ||
                 Player.m_localPlayer.IsAttached() || Player.m_localPlayer.IsSwimming())
             {
                 return false;
@@ -2566,7 +2579,7 @@ namespace ValheimVRMod.VRCore
 
             if (VHVRConfig.IsHipTrackingEnabled())
             {
-                if (VHVRConfig.TrackFeet())
+                if (areFeetTracked)
                 {
                     Vector3 pelvisFacing = Vector3.ProjectOnPlane(trackedPelvis.forward, _vrCameraRig.up);
                     if (Vector3.Dot(leftFoot.position - trackedPelvis.position, pelvisFacing) > 0.3f &&

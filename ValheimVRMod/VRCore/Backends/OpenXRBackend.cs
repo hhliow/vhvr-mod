@@ -11,9 +11,11 @@ using static ValheimVRMod.Utilities.LogUtils;
 namespace ValheimVRMod.VRCore.Backends
 {
     // The headset and controllers through the system's OpenXR runtime instead of SteamVR: head tracking, stereo
-    // rendering, the hands, laser pointers and actions with the default bindings of the controller (see
-    // OpenXRInputBackend). No haptics, body trackers, finger tracking, binding UI, overlays or system keyboard, so
-    // GetUseOverlayGui() is false whatever the settings say and text is typed on the physical keyboard.
+    // rendering, the hands, laser pointers, and VHVR's actions registered with the runtime, which suggests their
+    // bindings and may let the player rebind them in its own UI (see OpenXRInputBackend), finger tracking
+    // (VhvrHandTrackingFeature) and Virtual Desktop's hips (VhvrBodyTrackingFeature). No haptics, other body trackers,
+    // overlays or system keyboard, so GetUseOverlayGui() is false whatever the settings say and text is typed on a
+    // keyboard drawn by VHVR (see VirtualKeyboard) or on the physical one.
     //
     // SteamVR must never start under this backend. Nothing here calls into OpenVR, and the SteamVR components of the
     // rig prefab, some of which initialize SteamVR when enabled, are removed before the rig is enabled (see
@@ -23,10 +25,11 @@ namespace ValheimVRMod.VRCore.Backends
         public string RuntimeName => "OpenXR";
         public bool SupportsControllers => true;
         public bool SupportsOverlay => false;
+        public bool SupportsTrackerIndices => false;
         public IVRInputBackend Input => input;
         private readonly OpenXRInputBackend input = new OpenXRInputBackend();
         public IVRRigBackend Rig { get; } = new OpenXRRigBackend();
-        public IVRKeyboardBackend Keyboard { get; } = new NullVRKeyboardBackend();
+        public IVRKeyboardBackend Keyboard { get; } = new VirtualKeyboardBackend();
         public IVROverlayBackend Overlay => null;
 
         // Set once the loader is up, as SteamVRBackend's xrSdkInitialized.
@@ -39,11 +42,11 @@ namespace ValheimVRMod.VRCore.Backends
             XRManagerSettings manager;
             try
             {
-                manager = OpenXRLoaderSetup.CreateManager();
+                manager = OpenXRLoaderSetup.CreateManager(input.BuildManifest());
             }
             catch (Exception e) when (e is FileNotFoundException || e is TypeLoadException)
             {
-                LogError("The OpenXR plugin (Unity.XR.OpenXR.dll in valheim_Data\\Managed) could not be loaded: " + e.Message);
+                LogError("The OpenXR plugin (Unity.XR.OpenXR.dll and VHVR.OpenXR.dll in valheim_Data\\Managed) could not be loaded: " + e.Message);
                 return false;
             }
             if (manager == null || !XRManagementHelper.InitializeLoaders(manager))

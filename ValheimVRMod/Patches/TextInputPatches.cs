@@ -177,9 +177,10 @@ namespace ValheimVRMod.Patches {
         public static bool triggerReturn;
 
         public static void start(InputField inputField, TMP_InputField inputFieldTmp, GuiInputField inputFieldGui, bool returnOnClose = false, UnityAction closedAction = null, bool chatInput = false) {
-            // Without a runtime keyboard (OpenXR) the field is left to the physical keyboard, as with VR controls
+            // Without any keyboard to show the field is left to the physical keyboard, as with VR controls
             // off. Starting a session would fail to show the keyboard and cancel the chat.
-            if (_keyboardOpen || !VRBackend.Active.Keyboard.IsAvailable) {
+            Component requested = inputField ? (Component)inputField : inputFieldTmp ? inputFieldTmp : inputFieldGui;
+            if ((_keyboardOpen && !CanMoveTo(requested)) || !VRBackend.Active.Keyboard.IsAvailable) {
                 return;
             }
             _keyboardOpen = true;
@@ -240,13 +241,14 @@ namespace ValheimVRMod.Patches {
         // Opens the vanilla chat window, the way Chat.Update() does on the "Chat" button. Done directly
         // rather than by emulating that button: Chat.Update() only polls it while nothing else blocks the
         // chat, so an emulated press could sit unconsumed and open the chat at some later, unrelated point.
-        public static void OpenChat(bool useSteamVrKeyboard) {
+        // initialText starts the input with something to edit, such as a voice chat transcription.
+        public static void OpenChat(bool useSteamVrKeyboard, string initialText = "") {
             Chat chat = Chat.instance;
             chat.m_hideTimer = 0f;
             chat.m_chatWindow.gameObject.SetActive(true);
             chat.m_input.gameObject.SetActive(true);
             chat.TryShowTextCommunicationRestrictedSystemPopup();
-            chat.m_input.text = "";
+            chat.m_input.text = initialText ?? "";
             chat.m_input.ActivateInputField();
             if (useSteamVrKeyboard) {
                 // The keyboard types straight into the chat's own input field, so that the two cannot get
@@ -278,6 +280,38 @@ namespace ValheimVRMod.Patches {
                 chat.m_focused = false;
             }
             Scripts.QuickAbstract.shouldStartChat = false;
+        }
+
+        // What an in-game keyboard needs to know about the session, see VirtualKeyboard.
+        public static Component currentField => _inputField ? (Component)_inputField : GetTmpField();
+        public static string liveText => _liveText.ToString();
+        public static int caret => _caret;
+
+        // An in-game keyboard leaves the rest of the GUI usable, so another field can be clicked while it is
+        // up. The chat keeps the keyboard until it is sent or cancelled.
+        private static bool CanMoveTo(Component requested) {
+            return VRBackend.Active.Keyboard.IsInGame && !_chatInput && currentField != requested;
+        }
+
+        // Takes over what was typed on the physical keyboard, which reaches the field by itself.
+        public static void SyncFromField() {
+            TMP_InputField fieldTmp = GetTmpField();
+            if (_inputField ? _inputField.isFocused : fieldTmp && fieldTmp.isFocused) {
+                _liveText.Clear();
+                _liveText.Append(_inputField ? _inputField.text : fieldTmp.text);
+                AdoptFieldSelection();
+            }
+        }
+
+        // Ends the session without submitting anything.
+        public static void AbandonSession() {
+            if (_chatInput) {
+                CancelChat();
+                return;
+            }
+            ClearSession();
+            closeTime = Time.fixedTime;
+            VRBackend.Active.Keyboard.Hide();
         }
 
         private static void ClearSession() {
